@@ -26,7 +26,13 @@ Nothing is written until you save (⌘S), and Folio asks before closing unsaved 
 
 ## Install
 
-Requires macOS 14 or later (Apple Silicon or Intel) and the Xcode Command Line Tools (`xcode-select --install`).
+Requires macOS 14 or later (Apple Silicon or Intel).
+
+**Download:** get `Folio-x.y.z.zip` from the [latest release](https://github.com/itsadityap/Folio/releases/latest),
+unzip it and move Folio to **Applications**. Folio isn't notarized by Apple, so macOS blocks the first launch: open
+**System Settings → Privacy & Security** and click **Open Anyway**.
+
+**Or build it yourself** with the Xcode Command Line Tools (`xcode-select --install`):
 
 ```sh
 git clone https://github.com/itsadityap/Folio.git && cd Folio
