@@ -27,7 +27,6 @@ final class History {
 
     private let folder: URL
     private(set) var books: [Book] = []   // newest first
-    var changed: (() -> Void)?
 
     private var file: URL { folder.appending(path: "history.json") }
     func cover(_ id: UUID) -> URL { folder.appending(path: "covers/\(id.uuidString).jpg") }
@@ -91,7 +90,7 @@ final class History {
     private func save() {
         do { try JSONEncoder().encode(books).write(to: file, options: .atomic) }
         catch { NSLog("Folio couldn't save the history: \(error)") }
-        changed?()
+        NotificationCenter.default.post(name: .historyChanged, object: self)
     }
 
     func saveCover(_ page: PDFPage, for id: UUID) {
@@ -99,6 +98,8 @@ final class History {
               let tiff = page.thumbnail(of: CGSize(width: 320, height: 420), for: .cropBox).tiffRepresentation,
               let jpeg = NSBitmapImageRep(data: tiff)?.representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else { return }
         try? jpeg.write(to: cover(id))
-        changed?()
+        NotificationCenter.default.post(name: .historyChanged, object: self)
     }
 }
+
+extension Notification.Name { static let historyChanged = Self("historyChanged") }

@@ -3,6 +3,7 @@ import PDFKit
 struct Hit: Equatable, Sendable {
     let page: Int
     let range: NSRange
+    let snippet: String
 }
 
 /// Finds every match, reading a throwaway copy of the document a few pages at a time.
@@ -22,7 +23,8 @@ func search(_ url: URL, password: String?, for query: String) async -> [Hit] {
                     while from < text.length {
                         let r = text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive], range: NSRange(location: from, length: text.length - from))
                         guard r.length > 0 else { break }
-                        hits.append(Hit(page: i, range: r))
+                        let near = text.rangeOfComposedCharacterSequences(for: NSRange(location: max(0, r.location - 24), length: min(text.length, NSMaxRange(r) + 60) - max(0, r.location - 24)))
+                        hits.append(Hit(page: i, range: r, snippet: snippet(text.substring(with: near), cut: near.location > 0)))
                         from = NSMaxRange(r)
                     }
                 }
@@ -31,4 +33,10 @@ func search(_ url: URL, password: String?, for query: String) async -> [Hit] {
         start += 25
     }
     return Task.isCancelled ? [] : hits
+}
+
+/// One tidy line that starts on a whole word.
+private func snippet(_ s: String, cut: Bool) -> String {
+    let words = s.split(whereSeparator: \.isWhitespace)
+    return (cut ? "…" : "") + (cut && words.count > 2 ? words.dropFirst() : words[...]).joined(separator: " ")
 }

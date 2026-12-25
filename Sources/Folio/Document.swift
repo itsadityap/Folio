@@ -6,6 +6,8 @@ final class Document: NSDocument {
     private(set) var pdf = PDFDocument()
     private(set) var password: String?
     private var warnedSigned = false
+    private(set) lazy var reader = ReaderController(self)
+    weak var shell: Shell?      // the window showing this as a tab
 
     // Saving rewrites the whole file, which is slow for a big scanned book. So: ⌘S, and a prompt on close.
     override class var autosavesInPlace: Bool { false }
@@ -14,7 +16,7 @@ final class Document: NSDocument {
         guard let pdf = PDFDocument(url: url) else { throw CocoaError(.fileReadCorruptFile, userInfo: [NSURLErrorKey: url]) }
         if pdf.isLocked { try unlock(pdf, name: url.lastPathComponent) }
         self.pdf = pdf
-        windowControllers.forEach { ($0 as? ReaderController)?.load() }   // Revert
+        if shell != nil { reader.load() }   // Revert
     }
 
     private func unlock(_ pdf: PDFDocument, name: String) throws {
@@ -38,12 +40,23 @@ final class Document: NSDocument {
         guard pdf.write(to: url) else { throw CocoaError(.fileWriteUnknown, userInfo: [NSURLErrorKey: url]) }
     }
 
-    override func makeWindowControllers() { addWindowController(ReaderController(self)) }
+    // Documents live in tabs of a Shell rather than in windows of their own.
+    override func makeWindowControllers() {}
+    override func showWindows() { Shell.show(self) }
+    override var windowForSheet: NSWindow? { shell?.window }
 
-    override func showWindows() {
-        super.showWindows()
-        Home.shared.close()   // Home steps aside once a PDF is up
+    override func canClose(withDelegate delegate: Any, shouldClose: Selector?, contextInfo: UnsafeMutableRawPointer?) {
+        if isDocumentEdited { shell?.select(self); shell?.showWindow(nil) }   // show what's being asked about
+        super.canClose(withDelegate: delegate, shouldClose: shouldClose, contextInfo: contextInfo)
     }
+
+    override func close() {
+        if let shell { reader.closed(); shell.remove(self) }
+        super.close()
+    }
+
+    override func updateChangeCount(_ change: NSDocument.ChangeType) { super.updateChangeCount(change); shell?.refresh() }
+    override func updateChangeCount(withToken token: Any, for op: NSDocument.SaveOperationType) { super.updateChangeCount(withToken: token, for: op); shell?.refresh() }
 
     override func printOperation(withSettings settings: [NSPrintInfo.AttributeKey: Any]) throws -> NSPrintOperation {
         guard pdf.allowsPrinting, let op = pdf.printOperation(for: printInfo, scalingMode: .pageScaleDownToFit, autoRotate: true) else {
@@ -102,6 +115,6 @@ final class Document: NSDocument {
     }
 
     private func redraw(_ page: PDFPage) {
-        for case let c as ReaderController in windowControllers { c.marksChanged(on: page) }
+        if shell != nil { reader.marksChanged(on: page) }
     }
 }

@@ -10,22 +10,21 @@ if CommandLine.arguments.contains("--selftest") {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
-        Home.shared.updater.startChecking()
+        Updater.shared.startChecking()
         // macOS doesn't always ask for a first window, for example when it's restoring after a crash.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            if NSDocumentController.shared.documents.isEmpty, NSApp.modalWindow == nil, !NSApp.windows.contains(where: \.isVisible) { Home.shared.show() }
+            if NSDocumentController.shared.documents.isEmpty, NSApp.modalWindow == nil, !NSApp.windows.contains(where: \.isVisible) { Shell.front.showWindow(nil) }
         }
     }
     func applicationShouldOpenUntitledFile(_ app: NSApplication) -> Bool { true }
-    func applicationOpenUntitledFile(_ app: NSApplication) -> Bool { Home.shared.show(); return true }
+    func applicationOpenUntitledFile(_ app: NSApplication) -> Bool { Shell.front.showWindow(nil); return true }
     func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ n: Notification) {
-        for d in NSDocumentController.shared.documents { for case let c as ReaderController in d.windowControllers { c.remember() } }
+        Shell.all.forEach { $0.docs.forEach { $0.reader.remember() } }
     }
 
-    @objc func showHome(_ sender: Any?) { Home.shared.show() }
-    @objc func checkForUpdates(_ sender: Any?) { Home.shared.updater.checkFromMenu() }
+    @objc func checkForUpdates(_ sender: Any?) { Updater.shared.checkFromMenu() }
     @objc func clearHistory(_ sender: Any?) {
         let alert = NSAlert()
         alert.messageText = "Clear your reading history?"
@@ -42,7 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Open Recent
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        for b in History.shared.books.prefix(15) { menu.addItem(ActionItem(b.title) { Home.shared.open(b) }) }
+        for b in History.shared.books.prefix(15) { menu.addItem(ActionItem(b.title) { Home.open(b) }) }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         menu.addItem(withTitle: "Clear History…", action: #selector(clearHistory), keyEquivalent: "")
     }
@@ -65,8 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                            item("Show All", #selector(NSApplication.unhideAllApplications)), line(), item("Quit Folio", #selector(NSApplication.terminate), "q")])
         let recent = NSMenu(); recent.delegate = self
         let recentItem = item("Open Recent", nil); recentItem.submenu = recent
-        _ = menu("File", [item("Open…", #selector(NSDocumentController.openDocument(_:)), "o"), recentItem, item("Home", #selector(showHome), "h", [.command, .shift]), line(),
-                          item("Close", #selector(NSWindow.performClose), "w"), item("Save", #selector(NSDocument.save(_:)), "s"),
+        _ = menu("File", [item("Open…", #selector(NSDocumentController.openDocument(_:)), "o"), recentItem, item("Home", #selector(Shell.goHome), "h", [.command, .shift]), line(),
+                          item("Close Tab", #selector(Shell.closeTab), "w"), item("Close Window", #selector(NSWindow.performClose), "w", [.command, .shift]), item("Save", #selector(NSDocument.save(_:)), "s"),
                           item("Save As…", #selector(NSDocument.saveAs), "s", [.command, .shift]), item("Revert to Saved", #selector(NSDocument.revertToSaved)), line(),
                           item("Print…", #selector(NSDocument.printDocument), "p")])
         _ = menu("Edit", [item("Undo", Selector(("undo:")), "z"), item("Redo", Selector(("redo:")), "z", [.command, .shift]), line(),
@@ -74,16 +73,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                           item("Select All", #selector(NSText.selectAll), "a"), line(),
                           item("Find…", #selector(R.find), "f"), item("Find Next", #selector(R.findNext), "g"), item("Find Previous", #selector(R.findPrevious), "g", [.command, .shift])])
         let ink = item("Highlight Colour", nil); ink.submenu = inkMenu()
-        _ = menu("Annotate", [item("Highlight", #selector(R.highlight), "h", [.command, .control]), item("Underline", #selector(R.underline), "u", [.command, .control]), ink, line(),
+        _ = menu("Annotate", [item("Highlight", #selector(R.highlight), "h", [.command, .control]), item("Underline", #selector(R.underline), "u", [.command, .control]), item("Strikethrough", #selector(R.strikethrough), "x", [.command, .control]), ink, line(),
                               item("Add Note…", #selector(R.addNote), "n", [.command, .shift]), item("Show All Notes", #selector(R.showNotes))])
         _ = menu("View", R.modes.enumerated().map { item($1.name, #selector(R.menuMode), "\($0 + 1)", tag: $0) } + [
             item("Cover on Its Own Page", #selector(R.toggleCover)), line(),
             item("Zoom In", #selector(R.zoomIn), "+"), item("Zoom Out", #selector(R.zoomOut), "-"), item("Actual Size", #selector(R.actualSize), "0"),
             item("Zoom to Fit", #selector(R.zoomToFit), "9"), line(),
-            item("Show Sidebar", #selector(R.flipSidebar), "s", [.command, .control]), item("Enter Full Screen", #selector(NSWindow.toggleFullScreen), "f", [.command, .control])])
+            item("Show Navigation", #selector(R.flipSidebar), "s", [.command, .control]), item("Show Tools", #selector(R.flipTools), "t", [.command, .control]), item("Read Mode", #selector(R.readMode), "r", [.command, .control]), item("Enter Full Screen", #selector(NSWindow.toggleFullScreen), "f", [.command, .control])])
         _ = menu("Go", [item("Next Page", #selector(PDFView.goToNextPage), "\u{F701}", .option), item("Previous Page", #selector(PDFView.goToPreviousPage), "\u{F700}", .option),
                         item("Go to Page…", #selector(R.goToPage), "g", [.command, .option]), line(), item("Back", #selector(R.goBack), "["), item("Forward", #selector(R.goForward), "]")])
         NSApp.windowsMenu = menu("Window", [item("Minimize", #selector(NSWindow.performMiniaturize), "m"), item("Zoom", #selector(NSWindow.performZoom)), line(),
+                                            item("Next Tab", #selector(Shell.nextTab), "\t", .control), item("Previous Tab", #selector(Shell.previousTab), "\t", [.control, .shift]),
+                                            item("Move Tab to New Window", #selector(Shell.newWindow)), line(),
                                             item("Bring All to Front", #selector(NSApplication.arrangeInFront))])
         return main
     }

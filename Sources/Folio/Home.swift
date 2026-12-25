@@ -1,84 +1,89 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// The first window: every PDF you've opened, newest first.
-final class Home: NSWindowController, NSWindowDelegate, NSCollectionViewDataSource {
-    static let shared = Home()
-
+/// The Home tab: carry on with your last book, and every PDF you've opened, newest first.
+final class Home: NSViewController, NSCollectionViewDataSource, NSSearchFieldDelegate {
     private let grid = NSCollectionView()
-    private let empty = label("Open a PDF, or drop one here.\nIt will be waiting here next time, at the page you left.", size: 14, color: .secondaryLabelColor)
-    private let update = NSButton(title: "", target: nil, action: nil)
-    let updater = Updater()
+    private let empty = label("", size: 14, color: .secondaryLabelColor)
+    private let filter = NSSearchField()
+    private let hero = Fill(Look.surface, radius: 14), heroCover = NSImageView(), heroTitle = label("", size: 21, weight: .bold), heroDetail = label("", color: .secondaryLabelColor)
+    private let heroProgress = Progress()
+    private var shown: [Book] = []
 
-    private init() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 620), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
-        super.init(window: window)
-        window.title = "Folio"
-        window.tabbingMode = .disallowed
-        window.minSize = NSSize(width: 420, height: 360)
-        window.isRestorable = false
-        window.delegate = self
-
+    override func loadView() {
         let layout = NSCollectionViewFlowLayout()
-        layout.itemSize = NSSize(width: 150, height: 244)
-        layout.sectionInset = NSEdgeInsets(top: 8, left: 24, bottom: 24, right: 24)
-        layout.minimumLineSpacing = 22; layout.minimumInteritemSpacing = 18
+        layout.itemSize = NSSize(width: 150, height: 254)
+        layout.sectionInset = NSEdgeInsets(top: 10, left: 36, bottom: 30, right: 36)
+        layout.minimumLineSpacing = 22; layout.minimumInteritemSpacing = 22
         grid.collectionViewLayout = layout
         grid.dataSource = self
         grid.backgroundColors = [.clear]
         grid.register(Card.self, forItemWithIdentifier: .init("card"))
         let scroll = NSScrollView(); scroll.documentView = grid; scroll.hasVerticalScroller = true; scroll.drawsBackground = false
 
-        let title = label("Recent", size: 22); title.font = .systemFont(ofSize: 22, weight: .bold)
-        let open = NSButton(title: "Open…", target: nil, action: #selector(NSDocumentController.openDocument(_:))); open.bezelStyle = .rounded
-        update.bezelStyle = .rounded; update.isHidden = true; update.target = self; update.action = #selector(updateNow)
-        let top = NSStackView(views: [title, NSView(), update, open])
+        // Carry on reading
+        heroCover.imageScaling = .scaleProportionallyUpOrDown
+        heroCover.widthAnchor.constraint(equalToConstant: 84).isActive = true
+        heroCover.heightAnchor.constraint(equalToConstant: 112).isActive = true
+        heroProgress.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        let words = NSStackView(views: [label("Continue reading", size: 12, weight: .semibold, color: Look.accent), heroTitle, heroDetail, heroProgress])
+        words.orientation = .vertical; words.alignment = .leading; words.spacing = 6; words.setCustomSpacing(12, after: heroDetail)
+        let resume = solid("Continue") { if let b = History.shared.books.first { Self.open(b) } }
+        let row = NSStackView(views: [heroCover, words, NSView(), resume]); row.spacing = 20
+        hero.pin(row, top: 16, left: 20, bottom: 16, right: 24)
+
+        filter.placeholderString = "Find a book"; filter.delegate = self
+        filter.widthAnchor.constraint(equalToConstant: 200).isActive = true
+        let open = solid("Open PDF") { NSDocumentController.shared.openDocument(nil) }
+        let top = NSStackView(views: [label("Recent", size: 24, weight: .bold), NSView(), filter, open]); top.spacing = 12
         empty.alignment = .center; empty.maximumNumberOfLines = 0
 
-        let root = DropView()
-        for v in [top, scroll, empty] { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }
-        NSLayoutConstraint.activate([
-            top.topAnchor.constraint(equalTo: root.topAnchor, constant: 16),
-            top.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24), top.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
-            scroll.topAnchor.constraint(equalTo: top.bottomAnchor, constant: 8), scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            empty.centerXAnchor.constraint(equalTo: root.centerXAnchor), empty.centerYAnchor.constraint(equalTo: root.centerYAnchor),
-        ])
-        window.contentView = root
-        window.center()
-        windowFrameAutosaveName = "Home"
-        updater.changed = { [weak self] in self?.showUpdate() }
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    func show() {
-        History.shared.changed = { [weak self] in self?.reload() }
-        reload()
-        showWindow(nil)
+        let head = NSStackView(views: [top, hero]); head.orientation = .vertical; head.spacing = 18
+        for v in [top, hero] { v.widthAnchor.constraint(equalTo: head.widthAnchor).isActive = true }
+        let root = DropView(Look.canvas)
+        root.pin(head, top: 26, left: 36, bottom: nil, right: 36)
+        root.pin(scroll, top: nil)
+        scroll.topAnchor.constraint(equalTo: head.bottomAnchor, constant: 14).isActive = true
+        root.pin(empty, top: nil, left: nil, bottom: nil, right: nil)
+        empty.centerXAnchor.constraint(equalTo: root.centerXAnchor).isActive = true
+        empty.centerYAnchor.constraint(equalTo: root.centerYAnchor).isActive = true
+        view = root
+        NotificationCenter.default.addObserver(self, selector: #selector(changed), name: .historyChanged, object: History.shared)
     }
 
-    func windowWillClose(_ n: Notification) { History.shared.changed = nil }
+    private func solid(_ title: String, _ run: @escaping () -> Void) -> NSView {
+        let b = Btn(nil, title, tip: title, width: 104, height: 32, run)
+        b.attributedTitle = NSAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: NSColor.black])
+        let box = Fill(Look.amber, radius: 8)
+        box.pin(b)
+        return box
+    }
 
-    private func reload() {
-        empty.isHidden = !History.shared.books.isEmpty
+    @objc private func changed() { if view.window != nil { reload() } }   // hidden: reloads when shown
+    func controlTextDidChange(_ n: Notification) { reload() }
+
+    func reload() {
+        let all = History.shared.books, q = filter.stringValue.trimmingCharacters(in: .whitespaces)
+        shown = q.isEmpty ? all : all.filter { $0.title.localizedStandardContains(q) }
+        empty.stringValue = all.isEmpty ? "Open a PDF, or drop one here.\nIt will be waiting here next time, at the page you left." : "Nothing called “\(q)”"
+        empty.isHidden = !shown.isEmpty
+        filter.isHidden = all.isEmpty
+        hero.isHidden = all.isEmpty || !q.isEmpty
+        if let b = all.first {
+            heroCover.image = Card.image(b); heroTitle.stringValue = b.title
+            heroDetail.stringValue = "Page \(b.page + 1) of \(b.pages) · \(b.opened.formatted(.relative(presentation: .named)))"
+            heroProgress.value = b.progress
+        }
         grid.reloadData()
     }
 
-    private func showUpdate() {
-        update.isHidden = updater.available == nil && updater.state != .installing
-        update.isEnabled = updater.state != .installing
-        update.title = updater.available.map { "Update to \($0.version)" } ?? "Updating…"
-    }
-    @objc private func updateNow() { if let r = updater.available { updater.confirm(r) } }
-
-    /// Opens a file in the reader and puts Home away.
-    func open(_ url: URL) {
+    static func open(_ url: URL) {
         NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in
             if let error, (error as? CocoaError)?.code != .userCancelled { NSApp.presentError(error) }
         }
     }
 
-    func open(_ book: Book) {
+    static func open(_ book: Book) {
         if let url = History.shared.locate(book) { return open(url) }
         let alert = NSAlert()
         alert.messageText = "“\(book.title)” isn't there any more"
@@ -87,29 +92,50 @@ final class Home: NSWindowController, NSWindowDelegate, NSCollectionViewDataSour
         if alert.runModal() == .alertSecondButtonReturn { History.shared.remove(book.id) }
     }
 
-    func collectionView(_ v: NSCollectionView, numberOfItemsInSection s: Int) -> Int { History.shared.books.count }
+    func collectionView(_ v: NSCollectionView, numberOfItemsInSection s: Int) -> Int { shown.count }
     func collectionView(_ v: NSCollectionView, itemForRepresentedObjectAt i: IndexPath) -> NSCollectionViewItem {
         let item = v.makeItem(withIdentifier: .init("card"), for: i)
-        (item as? Card)?.show(History.shared.books[i.item])
+        (item as? Card)?.show(shown[i.item])
         return item
     }
 }
 
+/// How far through a book you are.
+final class Progress: Fill {
+    private let bar = Fill(Look.amber, radius: 2)
+    var value = 0.0 { didSet { needsLayout = true } }
+    init() {
+        super.init(Look.line, radius: 2)
+        addSubview(bar)
+        heightAnchor.constraint(equalToConstant: 4).isActive = true
+        setAccessibilityElement(false)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func layout() { super.layout(); bar.frame = NSRect(x: 0, y: 0, width: bounds.width * value, height: bounds.height) }
+}
+
+extension Book { var progress: Double { pages > 1 ? Double(page) / Double(pages - 1) : 1 } }
+
 final class Card: NSCollectionViewItem {
-    private let cover = NSButton()
-    private let name = label("", size: 12), detail = label("", size: 11, color: .secondaryLabelColor)
+    private let cover = NSButton(), progress = Progress()
+    private let name = label("", size: 12.5, weight: .medium), detail = label("", size: 11, color: .secondaryLabelColor)
     private var book: Book?
+
+    static func image(_ b: Book) -> NSImage? {
+        NSImage(contentsOf: History.shared.cover(b.id)) ?? Look.symbol("doc.text", 60, .tertiaryLabelColor)
+    }
 
     override func loadView() {
         cover.isBordered = false; cover.imagePosition = .imageOnly; cover.imageScaling = .scaleProportionallyUpOrDown
         cover.target = self; cover.action = #selector(open)
         cover.wantsLayer = true; cover.shadow = NSShadow()
         cover.layer?.shadowOpacity = 0.3; cover.layer?.shadowRadius = 5; cover.layer?.shadowOffset = CGSize(width: 0, height: -2)
-        name.font = .systemFont(ofSize: 12, weight: .medium)
-        let stack = NSStackView(views: [cover, name, detail])
-        stack.orientation = .vertical; stack.alignment = .centerX; stack.spacing = 2; stack.setCustomSpacing(8, after: cover)
+        let stack = NSStackView(views: [cover, progress, name, detail])
+        stack.orientation = .vertical; stack.alignment = .centerX; stack.spacing = 2
+        stack.setCustomSpacing(9, after: cover); stack.setCustomSpacing(7, after: progress)
         cover.widthAnchor.constraint(equalToConstant: 146).isActive = true
-        cover.heightAnchor.constraint(equalToConstant: 196).isActive = true
+        cover.heightAnchor.constraint(equalToConstant: 192).isActive = true
+        progress.widthAnchor.constraint(equalToConstant: 134).isActive = true
         view = stack
         let menu = NSMenu()
         menu.addItem(ActionItem("Open") { [weak self] in self?.open() })
@@ -123,24 +149,23 @@ final class Card: NSCollectionViewItem {
 
     func show(_ b: Book) {
         book = b
-        cover.image = NSImage(contentsOf: History.shared.cover(b.id))
-            ?? NSImage(systemSymbolName: "doc.text", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 72, weight: .ultraLight))
-        let when = b.opened.formatted(.relative(presentation: .named))
+        cover.image = Self.image(b)
+        progress.value = b.progress
         name.stringValue = b.title
-        detail.stringValue = "\(b.pages > 1 ? b.page * 100 / (b.pages - 1) : 100)% · \(when)"
+        detail.stringValue = "\(Int(b.progress * 100))% · \(b.opened.formatted(.relative(presentation: .named)))"
         view.toolTip = "Page \(b.page + 1) of \(b.pages)\n\(b.path)"
         cover.setAccessibilityLabel("\(b.title), page \(b.page + 1) of \(b.pages)")
     }
 
-    @objc private func open() { if let book { Home.shared.open(book) } }
+    @objc private func open() { if let book { Home.open(book) } }
 }
 
-private final class DropView: NSView {
-    override init(frame: NSRect) { super.init(frame: frame); registerForDraggedTypes([.fileURL]) }
+private final class DropView: Fill {
+    init(_ color: NSColor) { super.init(color); registerForDraggedTypes([.fileURL]) }
     required init?(coder: NSCoder) { fatalError() }
     private func pdfs(_ info: NSDraggingInfo) -> [URL] {
         info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingContentsConformToTypes: [UTType.pdf.identifier]]) as? [URL] ?? []
     }
     override func draggingEntered(_ info: NSDraggingInfo) -> NSDragOperation { pdfs(info).isEmpty ? [] : .copy }
-    override func performDragOperation(_ info: NSDraggingInfo) -> Bool { let u = pdfs(info); u.forEach(Home.shared.open); return !u.isEmpty }
+    override func performDragOperation(_ info: NSDraggingInfo) -> Bool { let u = pdfs(info); u.forEach { Home.open($0) }; return !u.isEmpty }
 }

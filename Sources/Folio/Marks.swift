@@ -8,8 +8,9 @@ enum Ink: Int, CaseIterable {
         let c: [(CGFloat, CGFloat, CGFloat)] = [(1, 0.85, 0.3), (0.62, 0.9, 0.5), (0.55, 0.8, 1), (1, 0.65, 0.78), (0.8, 0.7, 1)]
         return NSColor(srgbRed: c[rawValue].0, green: c[rawValue].1, blue: c[rawValue].2, alpha: 1)
     }
-    var dot: NSImage {
-        NSImage(size: NSSize(width: 14, height: 14), flipped: false) { r in
+    var dot: NSImage { dot(14) }
+    func dot(_ size: CGFloat) -> NSImage {
+        NSImage(size: NSSize(width: size, height: size), flipped: false) { r in
             self.color.setFill(); NSBezierPath(ovalIn: r.insetBy(dx: 1, dy: 1)).fill(); return true
         }
     }
@@ -48,15 +49,6 @@ func markedText(_ a: PDFAnnotation, on page: PDFPage) -> String? {
     }
     let text = (lines.isEmpty ? [a.bounds] : lines).compactMap { page.selection(for: $0)?.string?.trimmingCharacters(in: .whitespacesAndNewlines) }.joined(separator: " ")
     return text.isEmpty ? nil : text
-}
-
-func label(_ s: String, size: CGFloat = 13, color: NSColor = .labelColor) -> NSTextField {
-    let t = NSTextField(labelWithString: s)
-    t.font = .systemFont(ofSize: size)
-    t.textColor = color
-    t.lineBreakMode = .byTruncatingTail
-    t.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    return t
 }
 
 /// The bubble for a highlight or note: colours, text, delete. Saves the text when it closes.
@@ -145,6 +137,11 @@ final class PageView: PDFView {
         if let page = page(for: p, nearest: false), page.annotation(at: convert(p, to: page))?.type == "Widget" {
             owner?.formTouched()   // PDFKit fills in forms by itself but doesn't say so
         }
+        if owner?.tool == .note, let page = page(for: p, nearest: true) {
+            owner?.addSticky(at: (page, convert(p, to: page)))
+            _ = owner?.stopMarking()
+            return
+        }
         // A plain click on a mark opens it; a drag from there still selects text.
         if event.clickCount == 1, let (a, page) = mark(at: event), let window,
            let next = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged], until: .distantFuture, inMode: .eventTracking, dequeue: false),
@@ -184,7 +181,7 @@ final class PageView: PDFView {
         }
         if currentSelection?.string?.isEmpty == false {
             for ink in Ink.allCases {
-                let i = ActionItem("Highlight \(ink.name)") { [weak owner] in owner?.mark(.highlight, ink: ink) }
+                let i = ActionItem("Highlight \(ink.name)") { [weak owner] in _ = owner?.mark(.highlight, ink: ink) }
                 i.image = ink.dot
                 menu.addItem(i)
             }

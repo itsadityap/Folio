@@ -19,8 +19,8 @@ final class Updater {
     /// nil when running unbundled (`swift run`): no updates in development.
     static let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
 
-    private(set) var state: State = .idle { didSet { changed?() } }
-    var changed: (() -> Void)?
+    private(set) var state: State = .idle { didSet { NotificationCenter.default.post(name: .updateChanged, object: nil) } }
+    static let shared = Updater()
 
     var available: Release? {
         if case .available(let release) = state { return release }
@@ -241,3 +241,5 @@ struct UpdateError: Error {
     let message: String
     init(_ message: String) { self.message = message }
 }
+
+extension Notification.Name { static let updateChanged = Self("updateChanged") }
